@@ -845,7 +845,6 @@ function Get-ProvisioningLogStatistics {
 
 #endregion
 
-
 ## Define Connect Parameters
 $paramConnectMgGraph = @{
     NoWelcome = $true
@@ -909,12 +908,19 @@ switch ($PSCmdlet.ParameterSetName) {
         Connect-MgGraph @paramConnectMgGraph -ErrorAction Stop | Out-Null
 
         if ($Path) {
-            Get-Content -Path $Path -First 1 | Set-AzureADProvisioningAppSchema -ScimSchemaNamespace $ScimSchemaNamespace -ServicePrincipalId $ServicePrincipalId
+            $Header = Get-Content -Path $Path -First 1
         }
         if ($CSVData) {
-            $CSVData | Select-Object -First 1 | Set-AzureADProvisioningAppSchema -ScimSchemaNamespace $ScimSchemaNamespace -ServicePrincipalId $ServicePrincipalId
+            $FirstRecord = $CSVData | Select-Object -First 1
+            $Header =
+            if ($FirstRecord -is [System.Collections.IDictionary]) {
+                $FirstRecord.Keys -join ','
+            } else {
+                $FirstRecord.PSObject.Properties.Name -join ','
+            }
         }
-        
+
+        $Header | Set-AzureADProvisioningAppSchema -ScimSchemaNamespace $ScimSchemaNamespace -ServicePrincipalId $ServicePrincipalId
     }
     'GetPreviousCycleLogs' {
         Import-Module Microsoft.Graph.Applications, Microsoft.Graph.Reports -ErrorAction Stop
