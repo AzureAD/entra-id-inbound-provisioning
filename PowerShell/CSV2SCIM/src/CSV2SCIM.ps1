@@ -74,6 +74,11 @@ param (
     [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'UpdateScimSchema')]
     [Parameter(Mandatory = $false, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'ValidateAttributeMapping')]
     [string] $Path,
+    [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'GenerateScimPayload')]
+    [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'SendScimRequest')]
+    [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'UpdateScimSchema')]
+    [Parameter(Mandatory = $false, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'ValidateAttributeMapping')]
+    $CSVData,
     [Parameter(Mandatory = $false, ParameterSetName = 'SendScimRequest')]
     [switch] $RestartService,
     # Map all input properties to specified custom SCIM namespace. For example: "urn:ietf:params:scim:schemas:extension:csv:1.0:User"
@@ -87,6 +92,11 @@ param (
     [Parameter(Mandatory = $false, ParameterSetName = 'GenerateScimPayload')]
     [Parameter(Mandatory = $false, ParameterSetName = 'SendScimRequest')]
     [hashtable] $AttributeMapping,
+    # Managed Identity switch
+    [Parameter(Mandatory = $false, ParameterSetName = 'SendScimRequest')]
+    [Parameter(Mandatory = $false, ParameterSetName = 'UpdateScimSchema')]
+    [Parameter(Mandatory = $false, ParameterSetName = 'GetPreviousCycleLogs')]
+    [switch] $ManagedIdentity,
     # Tenant Id containing the provisioning application
     [Parameter(Mandatory = $false, ParameterSetName = 'SendScimRequest')]
     [Parameter(Mandatory = $false, ParameterSetName = 'UpdateScimSchema')]
@@ -188,12 +198,10 @@ function Test-ScimAttributeMapping {
                 if ($ScimSchemas.ContainsKey($_PropertyMapping.Key)) {
                     $nestedResult = Test-ScimAttributeMapping $_PropertyMapping.Value $_PropertyMapping.Key
                     $result = $result -and $nestedResult
-                }
-                else {
+                } else {
                     Write-Warning ('SCIM Schema Namespace [{0}] was not be validated because no schema representation has been defined.' -f $_PropertyMapping.Key)
                 }
-            }
-            elseif ($ScimSchemas.ContainsKey($ScimSchemaNamespace)) {
+            } elseif ($ScimSchemas.ContainsKey($ScimSchemaNamespace)) {
                 $ScimSchemaAttribute = $ScimSchemas[$ScimSchemaNamespace].attributes | Where-Object name -EQ $NewHierarchyPath[0]
                 for ($i = 1; $i -lt $NewHierarchyPath.Count; $i++) {
                     $ScimSchemaAttribute = $ScimSchemaAttribute.subAttributes | Where-Object name -EQ $NewHierarchyPath[$i]
@@ -201,8 +209,7 @@ function Test-ScimAttributeMapping {
                 if (!$ScimSchemaAttribute) {
                     Write-Error ('Attribute [{0}] does not exist in SCIM Schema Namespace [{1}].' -f ($NewHierarchyPath -join '.'), $ScimSchemaNamespace)
                     $result = $false
-                }
-                else {
+                } else {
                     if ($ScimSchemaAttribute.multiValued -and $_PropertyMapping.Value -isnot [array]) {
                         Write-Error ('Attribute [{0}] is multi-valued in SCIM Schema Namespace [{1}] and must contain an array.' -f ($NewHierarchyPath -join '.'), $ScimSchemaNamespace)
                         $result = $false
@@ -211,20 +218,17 @@ function Test-ScimAttributeMapping {
                         if ($ScimSchemaAttribute.type -eq 'Complex' -and $_PropertyMappingValue -is [string]) {
                             Write-Error ('Attribute [{0}] of Type [{2}] in SCIM Schema Namespace [{1}] cannot have simple mapping.' -f ($NewHierarchyPath -join '.'), $ScimSchemaNamespace, $ScimSchemaAttribute.type)
                             $result = $false
-                        }
-                        elseif ($ScimSchemaAttribute.type -ne 'Complex' -and ($_PropertyMappingValue -is [hashtable] -or $_PropertyMappingValue -is [System.Collections.Specialized.OrderedDictionary])) {
+                        } elseif ($ScimSchemaAttribute.type -ne 'Complex' -and ($_PropertyMappingValue -is [hashtable] -or $_PropertyMappingValue -is [System.Collections.Specialized.OrderedDictionary])) {
                             Write-Error ('Attribute [{0}] of Type [{2}] in SCIM Schema Namespace [{1}] cannot have complex mapping.' -f ($NewHierarchyPath -join '.'), $ScimSchemaNamespace, $ScimSchemaAttribute.type)
                             $result = $false
-                        }
-                        elseif ($_PropertyMappingValue -is [hashtable] -or $_PropertyMappingValue -is [System.Collections.Specialized.OrderedDictionary]) {
+                        } elseif ($_PropertyMappingValue -is [hashtable] -or $_PropertyMappingValue -is [System.Collections.Specialized.OrderedDictionary]) {
                             $nestedResult = Test-ScimAttributeMapping $_PropertyMappingValue $ScimSchemaNamespace $NewHierarchyPath
                             $result = $result -and $nestedResult
                         }
                     }
                 }
             }
-        }
-        else {
+        } else {
             Write-Error ('Attribute Mapping Key [{0}] is invalid.' -f $_PropertyMapping.Key)
             $result = $false
         }
@@ -350,8 +354,7 @@ function ConvertTo-ScimPayload {
                 if ($_AttributeMapping.Value -is [array]) {
                     ## Force array output
                     $TargetObject[$_AttributeMapping.Key] = @(Resolve-PropertyMappingValue $InputObject $_AttributeMapping.Value)
-                }
-                else {
+                } else {
                     $TargetObject[$_AttributeMapping.Key] = Resolve-PropertyMappingValue $InputObject $_AttributeMapping.Value
                 }
             }
@@ -372,11 +375,9 @@ function ConvertTo-ScimPayload {
             foreach ($_PropertyMappingValue in $PropertyMappingValue) {
                 if ($_PropertyMappingValue -is [scriptblock]) {
                     Invoke-Transformation $InputObject $_PropertyMappingValue
-                }
-                elseif ($_PropertyMappingValue -is [hashtable] -or $_PropertyMappingValue -is [System.Collections.Specialized.OrderedDictionary]) {
+                } elseif ($_PropertyMappingValue -is [hashtable] -or $_PropertyMappingValue -is [System.Collections.Specialized.OrderedDictionary]) {
                     Resolve-ScimAttributeMapping $InputObject $_PropertyMappingValue
-                }
-                else {
+                } else {
                     $InputObject.($_PropertyMappingValue)
                 }
             }
@@ -554,11 +555,9 @@ function Set-AzureADProvisioningAppSchema {
         [string[]] $AttributeNames = $null
         if ($InputObject[0] -is [string]) {
             $AttributeNames = $InputObject[0].Trim(',').Split(',').Trim()
-        }
-        elseif ($InputObject[0] -is [hashtable] -or $InputObject[0] -is [System.Collections.Specialized.OrderedDictionary] -or $InputObject[0].GetType().FullName.StartsWith('System.Collections.Generic.Dictionary')) {
+        } elseif ($InputObject[0] -is [hashtable] -or $InputObject[0] -is [System.Collections.Specialized.OrderedDictionary] -or $InputObject[0].GetType().FullName.StartsWith('System.Collections.Generic.Dictionary')) {
             $AttributeNames = $InputObject[0].Keys
-        }
-        else {
+        } else {
             $AttributeNames = $InputObject[0].PSObject.Properties.Name
         }
 
@@ -567,8 +566,7 @@ function Set-AzureADProvisioningAppSchema {
             ## ToDo: Auto-select the correct directory that is not AD or AAD. Look at id, name or Version.
             if ($SyncJobSchema.Directories[0].Objects[0].Attributes.Name.Contains("$ScimSchemaNamespace`:$AttributeName")) {
                 Write-Warning "Skipping Attribute Name [$ScimSchemaNamespace`:$AttributeName] already found in schema."
-            }
-            else {
+            } else {
                 $newAttribute = @{
                     anchor            = $false
                     caseExact         = $false
@@ -639,8 +637,7 @@ function Get-ProvisioningCycleIdHistory {
             if ($null -ne $CycleLogEntry -and $null -ne $CycleLogEntry.CycleId) {
                 $CycleLogEntry.CycleId
                 $cycleIDs += $CycleLogEntry.CycleId
-            }
-            else { break }
+            } else { break }
         }
     }
 
@@ -690,8 +687,7 @@ function Get-ProvisioningCycleLogs {
                         'ProvisioningLogs' = $log.Group
                     }
                 }
-            }
-            else {
+            } else {
                 ## Output Logs Directly
                 Get-MgAuditLogProvisioning -Filter "cycleId eq '$_cycleId'" -All -OutVariable CycleLogs
                 $CycleLogsByChangeId = $CycleLogs | Group-Object -Property ChangeId -NoElement
@@ -772,13 +768,11 @@ function Get-ProvisioningLogStatistics {
                         ChangeIds = New-Object 'System.Collections.Generic.HashSet[string]'
                         UserIds   = New-Object 'System.Collections.Generic.HashSet[string]'
                     }
-                }
-                else {
+                } else {
                     $CycleSummary = $CycleSummaries[$ProvisioningLog.CycleId]
                     $CycleTracker = $CycleTrackers[$ProvisioningLog.CycleId]
                 }
-            }
-            else {
+            } else {
                 ## Add CycleId to a single summary object
                 if (!$CycleSummary.CycleId.Contains($ProvisioningLog.CycleId)) { $CycleSummary.CycleId.Add($ProvisioningLog.CycleId) }
             }
@@ -804,8 +798,7 @@ function Get-ProvisioningLogStatistics {
             $StatusName = [string]$ProvisioningLog.ProvisioningStatusInfo.Status
             if ($ActionStatistics.PSObject.Properties.Name -contains $StatusName) {
                 $ActionStatistics.$StatusName++
-            }
-            else {
+            } else {
                 # Fix: unknown status names should be tolerated and tracked as warnings instead of throwing property errors.
                 $ActionStatistics.Warning++
             }
@@ -815,8 +808,7 @@ function Get-ProvisioningLogStatistics {
     end {
         if ($SummarizeByCycleID) {
             [array] $CycleSummaries = $CycleSummaries.Values
-        }
-        else {
+        } else {
             [array] $CycleSummaries = $CycleSummary
         }
 
@@ -847,17 +839,18 @@ function Get-ProvisioningLogStatistics {
 
 
 ## Define Connect Parameters
-$paramConnectMgGraph = @{}
+$paramConnectMgGraph = @{
+    NoWelcome = $true
+}
+if ($ManagedIdentity) { $paramConnectMgGraph['Identity'] = $true }
 if ($TenantId) { $paramConnectMgGraph['TenantId'] = $TenantId }
 if ($ClientCertificate) {
     $paramConnectMgGraph['ClientId'] = $ClientId
     $paramConnectMgGraph['Certificate'] = $ClientCertificate
-}
-elseif ($ClientId) {
+} elseif ($ClientId) {
     $paramConnectMgGraph['ClientId'] = $ClientId
     $paramConnectMgGraph['Scopes'] = 'Application.ReadWrite.All', 'AuditLog.Read.All', 'SynchronizationData-User.Upload'
-}
-else {
+} else {
     $paramConnectMgGraph['Scopes'] = 'Application.ReadWrite.All', 'AuditLog.Read.All', 'SynchronizationData-User.Upload'
 }
 
@@ -876,7 +869,12 @@ switch ($PSCmdlet.ParameterSetName) {
             $paramConvertToScimBulkPayload['AttributeMapping'] = $AttributeMapping
         }
 
-        Import-Csv -Path $Path | ConvertTo-ScimBulkPayload @paramConvertToScimBulkPayload
+        if ($Path) {
+            Import-Csv -Path $Path | ConvertTo-ScimBulkPayload @paramConvertToScimBulkPayload
+        }
+        if ($CSVData) {
+            $CSVData | ConvertTo-ScimBulkPayload @paramConvertToScimBulkPayload
+        }
     }
     'SendScimRequest' {
         # Fix: AttributeMapping is optional for this parameter set; keep request generation functional when omitted.
@@ -891,14 +889,24 @@ switch ($PSCmdlet.ParameterSetName) {
 
         Import-Module Microsoft.Graph.Applications -ErrorAction Stop
         Connect-MgGraph @paramConnectMgGraph -ErrorAction Stop | Out-Null
-
-        Import-Csv -Path $Path | ConvertTo-ScimBulkPayload @paramConvertToScimBulkPayload | Invoke-AzureADBulkScimRequest -ServicePrincipalId $ServicePrincipalId -ErrorAction Stop
+        if ($Path) {
+            Import-Csv -Path $Path | ConvertTo-ScimBulkPayload @paramConvertToScimBulkPayload | Invoke-AzureADBulkScimRequest -ServicePrincipalId $ServicePrincipalId -ErrorAction Stop
+        }
+        if ($CSVData) {
+            $CSVData | ConvertTo-ScimBulkPayload @paramConvertToScimBulkPayload | Invoke-AzureADBulkScimRequest -ServicePrincipalId $ServicePrincipalId -ErrorAction Stop
+        }
     }
     'UpdateScimSchema' {
         Import-Module Microsoft.Graph.Applications -ErrorAction Stop
         Connect-MgGraph @paramConnectMgGraph -ErrorAction Stop | Out-Null
 
-        Get-Content -Path $Path -First 1 | Set-AzureADProvisioningAppSchema -ScimSchemaNamespace $ScimSchemaNamespace -ServicePrincipalId $ServicePrincipalId
+        if ($Path) {
+            Get-Content -Path $Path -First 1 | Set-AzureADProvisioningAppSchema -ScimSchemaNamespace $ScimSchemaNamespace -ServicePrincipalId $ServicePrincipalId
+        }
+        if ($CSVData) {
+            $CSVData | Select-Object -First 1 | Set-AzureADProvisioningAppSchema -ScimSchemaNamespace $ScimSchemaNamespace -ServicePrincipalId $ServicePrincipalId
+        }
+        
     }
     'GetPreviousCycleLogs' {
         Import-Module Microsoft.Graph.Applications, Microsoft.Graph.Reports -ErrorAction Stop
